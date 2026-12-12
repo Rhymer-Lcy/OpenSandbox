@@ -310,8 +310,19 @@ export class RemoteShell extends ShellExecutor {
             const value = event.error?.evalue ?? event.error?.value;
             const name = event.error?.ename ?? event.error?.name;
             remoteState = 'stopped';
-            const code = typeof value === 'string' && /^-?\d+$/.test(value.trim()) ? exitStatus(Number(value)) : undefined;
-            if (name === 'CommandExecError' && code !== undefined) settle(code);
+            const text = typeof value === 'string' ? value.trim() : '';
+            // A numeric value must be an exit status within execd's contract on every path; other
+            // text is a diagnostic message sent when no exit status was observed.
+            const numeric = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(text);
+            const code = /^-?\d+$/.test(text) ? exitStatus(Number(text)) : undefined;
+            if (name === 'CommandTimeout' && spec.onExpiry === 'kill' && (code !== undefined || !numeric)) {
+              // execd (since #2684) names a kill by its copy of this executor's
+              // deadline (timeoutSeconds) CommandTimeout. That is this executor's timeout unless an
+              // earlier local cause (abort, kill, local timeout, disposal) was already recorded. The
+              // exit status is kept as reported; -1, a diagnostic message or no value leaves it null.
+              if (!settled) cause ??= 'timeout';
+              settle(code ?? null);
+            } else if (name === 'CommandExecError' && code !== undefined) settle(code);
             else settle(null, safeError('runner_failed', RUNNER_FAILED));
             void iterator.return?.().catch(() => undefined);
             return;
