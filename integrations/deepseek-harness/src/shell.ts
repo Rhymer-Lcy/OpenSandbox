@@ -73,6 +73,18 @@ function envFor(spec: Pick<ShellExecSpec, 'env' | 'dshEnv'>): Record<string, str
   }
   return env;
 }
+/**
+ * execd reports Go's `ProcessState.ExitCode()`: the exit status, or -1 when the process was
+ * terminated by a signal (POSIX exit statuses are never negative). DSH reports a signal death
+ * as `exitCode: null`. The signal itself is not reported as data, so `signal` stays null
+ * rather than being parsed from diagnostic text. Any other value is outside execd's contract
+ * and yields undefined, which callers report as a runner failure instead of guessing.
+ */
+function exitStatus(code: unknown): number | null | undefined {
+  if (typeof code !== 'number' || !Number.isSafeInteger(code)) return undefined;
+  return code === -1 ? null : code >= 0 ? code : undefined;
+}
+const RUNNER_FAILED = 'Remote command runner failed to report an exit outcome.';
 interface OwnedRun { handle: ShellExecution; dispose(): Promise<void>; }
 
 /** Remote-only bash service; its route is the immutable binding supplied at composition. */
@@ -202,7 +214,9 @@ export class RemoteShell extends ShellExecutor {
         remoteState = 'stopped';
         if (cause) {
           stdout.markIncomplete(); stderr.markIncomplete();
-          settle(typeof status.exitCode === 'number' ? status.exitCode : null);
+          const code = status.exitCode === undefined || status.exitCode === null ? null : exitStatus(status.exitCode);
+          if (code === undefined) settle(null, safeError('runner_failed', RUNNER_FAILED));
+          else settle(code);
         }
         cleanup();
       } else if (status.running === true) {
@@ -296,11 +310,9 @@ export class RemoteShell extends ShellExecutor {
             const value = event.error?.evalue ?? event.error?.value;
             const name = event.error?.ename ?? event.error?.name;
             remoteState = 'stopped';
-            if (name === 'CommandExecError' && typeof value === 'string' && /^-?\d+$/.test(value.trim()) && Number.isSafeInteger(Number(value))) {
-              settle(Number(value));
-            } else {
-              settle(null, safeError('runner_failed', 'Remote command runner failed to report an exit outcome.'));
-            }
+            const code = typeof value === 'string' && /^-?\d+$/.test(value.trim()) ? exitStatus(Number(value)) : undefined;
+            if (name === 'CommandExecError' && code !== undefined) settle(code);
+            else settle(null, safeError('runner_failed', RUNNER_FAILED));
             void iterator.return?.().catch(() => undefined);
             return;
           } else if (event.type === 'execution_complete') {

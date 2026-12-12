@@ -63,7 +63,7 @@ describe('remote dsh shell', () => {
     expect(await result).toMatchObject({ exitCode: 0, signal: null, timedOut: false, aborted: false,
       stdout: { text: 'hello', truncated: false }, stderr: { text: 'warning', truncated: false } });
   });
-  it.each([7, -1, 143])('numeric terminal exit %s resolves without inferring a signal', async exitCode => {
+  it.each([7, 143])('numeric terminal exit %s resolves without inferring a signal', async exitCode => {
     const f = fixture(); const flow = controlled(f);
     const h = await f.shell.execute(f.shell.resolve({ command: 'exit 7' }));
     flow.send({ type: 'init', text: 'cmd' });
